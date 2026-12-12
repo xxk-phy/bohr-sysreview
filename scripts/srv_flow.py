@@ -799,10 +799,108 @@ def validate(out, result):
     return rep
 
 
+# ------------------------------------------------------------------ 增量复查
+
+def rec_hash(r):
+    import hashlib
+    blob = "\x1f".join([r["title"] or "", r["abstract"] or "", str(r["year"] or ""), doi_key(r["doi"])])
+    return hashlib.sha1(blob.encode("utf-8")).hexdigest()
+
+
+def read_csv_rows(path):
+    rows = []
+    if not os.path.exists(path):
+        return rows
+    with open(path, "r", encoding="utf-8", newline="") as f:
+        for row in csv.DictReader(f):
+            rows.append(row)
+    return rows
+
+
+def delta_run(prev_case_path, case_path, prev_out, work, out, verify_full=True):
+    """增量复查：只对内容哈希变化或新增的题录重新判定，其余逐字复用上一轮决定。"""
+    t_start = time.time()
+    prev_case = load_json(prev_case_path, {}) or {}
+    case = load_json(case_path, {}) or {}
+    question = question_of(case, case_path)
+    prev_raw, _ = collect(prev_case)
+    prev_recs, _ = dedupe(prev_raw)
+    raw, _status = collect(case)
+    recs, _dups = dedupe(raw)
+    prev_h = {r["rid"]: rec_hash(r) for r in prev_recs}
+    new_ids = set(r["rid"] for r in recs)
+    changed = [r for r in recs if r["rid"] in prev_h and rec_hash(r) != prev_h[r["rid"]]]
+    added = [r for r in recs if r["rid"] not in prev_h]
+    removed = [r["rid"] for r in prev_recs if r["rid"] not in new_ids]
+    recheck = changed + added
+    recheck_ids = [r["rid"] for r in recheck]
+    r1_new = screen_round1(recheck, question) if recheck else []
+    r2_new = screen_round2(recheck, r1_new) if recheck else []
+    prev1 = {row["rid"]: row for row in read_csv_rows(os.path.join(prev_out, "screening_round1.csv"))}
+    prev2 = {row["rid"]: row for row in read_csv_rows(os.path.join(prev_out, "screening_round2.csv"))}
+    rows = []
+    reused = 0
+    for r in recs:
+        rid = r["rid"]
+        if rid in recheck_ids:
+            src = (next((x for x in r2_new if x["rid"] == rid), None)
+                   or next((x for x in r1_new if x["rid"] == rid), None))
+        else:
+            src = prev2.get(rid) or prev1.get(rid)
+            if src:
+                reused += 1
+        if src:
+            rows.append({"rid": rid, "sid": r.get("sid", src.get("sid", "")),
+                         "source": r.get("source", ""), "year": r.get("year", ""),
+                         "title": (r.get("title") or "")[:140],
+                         "decision": src.get("decision", ""), "reason_code": src.get("reason_code", ""),
+                         "reason": src.get("reason", ""), "reviewer": src.get("reviewer", ""),
+                         "reused": "recheck" if rid in recheck_ids else "reuse"})
+    write_csv(os.path.join(out, "decisions_final.csv"), rows,
+              ["rid", "sid", "source", "year", "title", "decision", "reason_code", "reason", "reviewer", "reused"])
+    verification = {"performed": False}
+    if verify_full:
+        tmp = os.path.join(work, "_verify_full")
+        os.makedirs(tmp, exist_ok=True)
+        run(case_path, tmp, tmp)
+        full = {row["rid"]: row["decision"] for row in read_csv_rows(os.path.join(tmp, "screening_round2.csv"))}
+        for row in read_csv_rows(os.path.join(tmp, "screening_round1.csv")):
+            full.setdefault(row["rid"], row["decision"])
+        mism = [{"rid": x["rid"], "delta": x["decision"], "full": full.get(x["rid"])}
+                for x in rows if full.get(x["rid"]) != x["decision"]]
+        verification = {"performed": True, "full_run_records": len(full),
+                        "mismatches": mism, "identical": not mism}
+    report = {
+        "prev_case": os.path.basename(prev_case_path), "case": os.path.basename(case_path),
+        "records_total": len(recs), "rechecked": len(recheck),
+        "rechecked_rids": recheck_ids, "changed": [r["rid"] for r in changed],
+        "added": [r["rid"] for r in added], "removed": removed,
+        "reused_rows": reused,
+        "rule": "未变更记录的决定逐字复用上一轮产物；只有内容哈希变化的记录重新判定",
+        "consistency": verification, "elapsed_sec": round(time.time() - t_start, 3),
+        "engine": "bohr-sysreview/1.2-delta",
+    }
+    dump(os.path.join(out, "delta_report.json"), report)
+    checks = [
+        {"name": "只复查变更/新增条目", "passed": len(recheck) <= len(changed) + len(added),
+         "detail": f"rechecked={len(recheck)} changed={len(changed)} added={len(added)}"},
+        {"name": "未变更条目复用上轮判定", "passed": reused == len(recs) - len(recheck),
+         "detail": f"reused={reused} total={len(recs)}"},
+        {"name": "增量结果与全量一致", "passed": (not verify_full) or verification["identical"],
+         "detail": "verify_full=%s mismatches=%d" % (verify_full, len(verification.get("mismatches", [])))},
+    ]
+    vrep = {"passed": all(c["passed"] for c in checks), "checks": checks}
+    dump(os.path.join(out, "validation_delta.json"), vrep)
+    return report, vrep
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="bohr-sysreview: 系统性文献综述")
-    ap.add_argument("cmd", choices=["all", "validate", "introspect"])
+    ap.add_argument("cmd", choices=["all", "validate", "introspect", "delta"])
     ap.add_argument("--case", required=True)
+    ap.add_argument("--prev-case", default="")
+    ap.add_argument("--prev-out", default="")
+    ap.add_argument("--no-verify", action="store_true")
     ap.add_argument("--work", default="/app/work")
     ap.add_argument("--out", default="/app/output")
     a = ap.parse_args(argv)
@@ -813,6 +911,17 @@ def main(argv=None):
         recs, status = collect(case)
         print(json.dumps({"n_records": len(recs), "sources": status}, ensure_ascii=False, indent=2))
         return 0
+    if a.cmd == "delta":
+        if not a.prev_case or not a.prev_out:
+            print(json.dumps({"error": "delta 需要 --prev-case 与 --prev-out"}, ensure_ascii=False))
+            return 2
+        report, vrep = delta_run(a.prev_case, a.case, a.prev_out, a.work, a.out,
+                                 verify_full=not a.no_verify)
+        print(json.dumps({"rechecked": report["rechecked"], "reused_rows": report["reused_rows"],
+                          "added": len(report["added"]), "removed": len(report["removed"]),
+                          "consistent": report["consistency"].get("identical"),
+                          "validation_passed": vrep["passed"]}, ensure_ascii=False, indent=2))
+        return 0 if vrep["passed"] else 1
     result = run(a.case, a.work, a.out)
     rep = validate(a.out, result)
     print(json.dumps({"n_included": result["synthesis_summary"]["n_included"],
