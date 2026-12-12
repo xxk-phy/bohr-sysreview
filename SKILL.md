@@ -56,6 +56,20 @@ PY=python3; command -v python3 >/dev/null 2>&1 || PY=python
 | `rubric_map.json` | 评分维度与五方向 → 文件字段 |
 | `validation.json` | 13 项自检 |
 
+## 增量复查（v1.2）
+
+题库每补一条摘要就全量重跑，是系统综述最费人的环节。v1.2 加了 `delta` 子命令：按记录内容哈希（题名+摘要+年份+DOI）比对上一轮案例，只有哈希变了或新增的题录重新判定，其余逐字复用上一轮 `screening_round1/2.csv` 的结论与理由码。
+
+```bash
+"$PY" "$SKILL_DIR/scripts/srv_flow.py" delta \
+  --prev-case /input/case_v1.json --prev-out /app/prev_output \
+  --case /input/case_v2.json --work /app/work --out /app/output
+```
+
+产物：`decisions_final.csv`（每行 `reused=recheck|reuse` 标明是否重判）、`delta_report.json`（复查了哪几条、复用了多少、增删条数）、`validation_delta.json`（3 项自检）。默认还会跑一次全量做对拍，把两边的逐条决定比对后写进 `delta_report.json#consistency`；`--no-verify` 可关掉对拍。
+
+实测（`scripts/demo_delta.py`，50 条题录）：只改 1 篇摘要 → 复查 1 条、复用 49 条、与全量逐条一致（mismatches=0）。
+
 ## 判定口径
 
 - 相关性：题名覆盖 0.6 + 摘要覆盖 0.4；题名 ≥0.34 或总分 ≥0.30 进纳入候选，0.12–0.30 转人工，其余按 E1 排除。
