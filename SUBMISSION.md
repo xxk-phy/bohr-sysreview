@@ -20,7 +20,7 @@
 4. **质量评价**：设计明确性、样本量、对照与混杂、报告完整性四维 0–2 分，总分 A/B/C，附依据片段（`quality.csv`）。
 5. **证据综合**：证据表给方向、效应句与"来源库 / 记录 ID / 字段"定位；`synthesis.md` 每条论断带 [S##]，冲突证据与空白单列。
 
-输入：`/input/case.json`（研究问题、各库响应、output_contract）。输出：`result.json` + 9 个可核对文件，`validation.json` 12 项自检。
+输入：`/input/case.json`（研究问题、各库响应、output_contract）。输出：`result.json` + 9 个可核对文件，`validation.json` 13 项自检。
 
 ## 好效果
 
@@ -44,6 +44,23 @@
 
 PRISMA：识别 10 → 去重 1 → 筛读 9 → 全文评估 9 → 纳入 7、待人工 2，`arithmetic_ok=true`。
 `evidence.csv#location` 可回链到 `crossref / rec-0008 / title` 这一级。
+
+## 增量复查（v1.2 新增）
+
+真实综述不会一次定稿：审稿人补一篇摘要、作者撤回一条记录，标准流程就得整批重跑。v1.2 的 `delta` 子命令按记录的"题名+摘要+年份+DOI"哈希比对上一轮案例，只重判哈希变化的条目，其余逐字复用上一轮结论，并默认跑一次全量对拍。
+
+50 条题录的实测（`scripts/demo_delta.py`，合成案例、确定性、可复跑）：
+
+| 指标 | 实测值 |
+|---|---|
+| 案例记录数 | 50 |
+| 改动条目 | 1（rec-0001 补摘要） |
+| 重新判定 | 1 |
+| 复用上一轮决定 | 49 |
+| 与全量逐条比对 | 0 处不一致 |
+| validation_delta 自检 | 3/3 通过 |
+
+产物 `decisions_final.csv` 每行带 `reused=recheck/reuse`，评审可以直接数出这次到底重判了几条；`delta_report.json#consistency` 记录对拍结果。
 
 ## 可复用资源
 
