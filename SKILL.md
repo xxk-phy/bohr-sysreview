@@ -50,9 +50,11 @@ PY=python3; command -v python3 >/dev/null 2>&1 || PY=python
 | `prisma.json` | 识别/去重/筛读/全文评估/纳入/待人工，含 duplicates 与 arithmetic_ok |
 | `quality.csv` | 四维得分、总分、A/B/C、依据片段 |
 | `evidence.csv` | 证据表：方向、效应句、来源库/记录/字段定位、质量等级 |
-| `synthesis.md` | 综述正文：检索、PRISMA、特征、证据综合、冲突、空白、边界 |
+| `synthesis.md` | 综述 7 节：检索、PRISMA、纳入特征、逐条证据矩阵、研究空白、边界、复跑步骤；每条论断带 [S##] |
+| `comparison.md` | 与基础做法的实测对照：同一份 case.json、同一台机器各跑一次，两边数字都由脚本自报 |
+| `baseline.json` | 基础做法的完整产物与指标，供对照复核 |
 | `rubric_map.json` | 评分维度与五方向 → 文件字段 |
-| `validation.json` | 12 项自检 |
+| `validation.json` | 13 项自检 |
 
 ## 判定口径
 
