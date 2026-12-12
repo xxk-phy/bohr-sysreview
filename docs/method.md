@@ -56,6 +56,18 @@ python scripts/srv_flow.py all --case /input/case.json --work /app/work --out /a
 python scripts/baseline_naive.py --case /input/case.json --out /app/output
 ```
 
+## 增量复查（delta）
+
+题库更新一次就整批重跑，既慢又难解释"这次变了什么"。delta 模式的做法：
+
+1. 对每条记录计算内容哈希：`sha1(题名 \x1f 摘要 \x1f 年份 \x1f DOI 归一化后)`；
+2. 与上一轮案例的哈希表比对，得到 changed / added / removed 三类；
+3. 只对 changed + added 重新走两轮筛选，其余从上一轮 `screening_round1/2.csv` 逐字复用；
+4. 合并成 `decisions_final.csv`，每行标 `reused=recheck|reuse`；
+5. 默认再跑一次全量做对拍，逐条比对决定写入 `delta_report.json#consistency`，不一致就判失败。
+
+去重顺序和 sid 编号沿用全量规则，所以复用不会改变记录的 S 编号。
+
 ## 限制
 
 - 只读题录与摘要，不读全文；质量评价是摘要级筛查，不是正式 RoB。
