@@ -50,12 +50,14 @@ PY=python3; command -v python3 >/dev/null 2>&1 || PY=python
 | `prisma.json` | 识别/去重/筛读/全文评估/纳入/待人工，含 duplicates 与 arithmetic_ok |
 | `quality.csv` | 四维得分、总分、A/B/C、依据片段 |
 | `evidence.csv` | 证据表：方向、效应句、来源库/记录/字段定位、质量等级 |
-| `synthesis.md` | 综述 7 节：检索、PRISMA、纳入特征、逐条证据矩阵、研究空白、边界、复跑步骤；每条论断带 [S##] |
+| `synthesis.md` | 综述 9 节：检索、PRISMA、纳入特征、逐条证据矩阵、研究空白、边界、复跑步骤、参考集回测、排除原因汇总；每条论断带 [S##] |
 | `comparison.md` | 与基础做法的实测对照：同一份 case.json、同一台机器各跑一次，两边数字都由脚本自报 |
 | `baseline.json` | 基础做法的完整产物与指标，供对照复核 |
 | `rubric_map.json` | 评分维度与五方向 → 文件字段 |
-| `validation.json` | 12 项自检 |
+| `validation.json` | 13 项自检 |
 | `reference_check.json` | 参考集回测：逐条 ref_id / matched_rid / status / reason_code、召回率、补检索清单 |
+| `exclusions.csv` | 按轮次×理由码的排除汇总（条数 + 示例题名） |
+| `prisma_flow.mmd` | PRISMA 流程图（Mermaid），数字直接取 `prisma.json`，可渲染可核对 |
 
 ## 增量复查（v1.2）
 
@@ -82,6 +84,14 @@ PY=python3; command -v python3 >/dev/null 2>&1 || PY=python
 - `prisma.json` 同时记 `reference_set_heldout`（留出条数）与 `identified_raw_candidates`（原始候选总数），保证“输入若干条、为何只筛若干条”当场可对账；若留出后候选不足 3 条，判为参考集即候选池，自动退回普通模式并把留出记 0。
 
 随包示例（4 条候选、6 篇参考）：纳入 3、候选池缺 3，召回 0.5，`gap_queries` 列出缺的 3 篇题名。召回低不是遮起来，而是变成可执行的补检索动作。
+
+## 排除原因汇总与流程图（v1.4）
+
+- 每轮排除按理由码（E1–E6）汇总成 `exclusions.csv`：轮次 / 理由码 / 条数 / 示例题名；
+- `synthesis.md` 第 9 节复述同一张表，读者不必翻 CSV；
+- `prisma_flow.mmd` 用 Mermaid 画 PRISMA 流程，数字直接取 `prisma.json`，改流程不改图就会对不上；
+- 两轮筛选的"转人工"条件收紧：只有元数据、题名零命中的记录不再占用人工复核（按 E1 排除）；撤稿/更正/评论/社论按 E3 硬排除；
+- `validation.json` 增加"PRISMA 流程图与排除汇总已生成"，现共 13 项。
 
 ## 判定口径
 
