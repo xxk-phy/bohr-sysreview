@@ -85,6 +85,18 @@
           "title": ["Quantum Fisher information in dissipative spin chains"],
           "issued": {"date-parts": [[2018]]},
           "author": [{"family": "Chen"}]
+        },
+        {
+          "DOI": "10.1038/s41586-019-0001-1",
+          "title": ["Global precipitation trends in a warming climate"],
+          "issued": {"date-parts": [[2019]]},
+          "author": [{"family": "Smith"}]
+        },
+        {
+          "DOI": "10.1016/j.epsl.2018.01.001",
+          "title": ["Mantle convection and plate tectonics revisited"],
+          "issued": {"date-parts": [[2018]]},
+          "author": [{"family": "Brown"}]
         }
       ]
     }
