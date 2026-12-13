@@ -20,7 +20,7 @@
 4. **质量评价**：设计明确性、样本量、对照与混杂、报告完整性四维 0–2 分，总分 A/B/C，附依据片段（`quality.csv`）。
 5. **证据综合**：证据表给方向、效应句与"来源库 / 记录 ID / 字段"定位；`synthesis.md` 每条论断带 [S##]，冲突证据与空白单列。
 
-输入：`/input/case.json`（研究问题、各库响应、output_contract）。输出：`result.json` + 9 个可核对文件，`validation.json` 13 项自检。
+输入：`/input/case.json`（研究问题、各库响应、output_contract）。输出：`result.json` + 10 个可核对文件，`validation.json` 12 项自检。
 
 ## 好效果
 
@@ -61,6 +61,17 @@ PRISMA：识别 10 → 去重 1 → 筛读 9 → 全文评估 9 → 纳入 7、�
 | validation_delta 自检 | 3/3 通过 |
 
 产物 `decisions_final.csv` 每行带 `reused=recheck/reuse`，评审可以直接数出这次到底重判了几条；`delta_report.json#consistency` 记录对拍结果。
+
+## 参考集回测（v1.3 新增）
+
+案例给 `reference_set` 时，最忌讳把它当候选：筛它、再把它纳入，等于自己给自己出题。v1.3 把参考集整块 holdout，只在筛完后回测：
+
+- 匹配规则：DOI 归一化优先，题名分词归一化兜底；
+- 逐条状态：`included / manual / excluded / missing`，附理由码与对应候选记录 ID；
+- 召回率与补检索清单：`missing` 的题名自动生成 `gap_queries`，直接可拿去补检索；
+- 有参考集才有这份文件；案例没给就跳过，不硬造。
+
+随包示例实测：4 条候选、6 篇参考 → 纳入 3、候选池缺 3、召回 0.5，缺的 3 篇题名已列成补检索清单。
 
 ## 可复用资源
 
