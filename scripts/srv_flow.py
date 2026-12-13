@@ -418,10 +418,19 @@ def screen_round1(records, question):
         t_cov = coverage(terms, r["title"])
         a_cov = coverage(terms, r["abstract"])
         score = 0.6 * t_cov + 0.4 * a_cov
-        if score >= 0.30 or (t_cov >= 0.34):
+        title_low = (r["title"] or "").lower()
+        head_abs = (r["abstract"] or "").strip().lower()[:120]
+        retract = any(k in title_low for k in (
+            "retracted", "retraction", "erratum", "correction to", "corrigendum",
+            "comment on", "editorial", "撤稿", "更正", "勘误")) or \
+            any(head_abs.startswith(k) for k in ("retraction", "retracted", "erratum", "correction", "corrigendum"))
+        if retract:
+            dec, code = "exclude", "E3"
+            reason = "撤稿声明/更正/评论/社论类记录，按 E3 排除"
+        elif score >= 0.30 or (t_cov >= 0.34):
             dec, code = "include", "I1/I2"
             reason = "题名/摘要命中研究问题实词"
-        elif score >= 0.12 or r["doi"]:
+        elif score >= 0.12 or (r["doi"] and t_cov >= 0.10):
             dec, code = "review", "E5"
             reason = "命中偏弱或缺摘要，转人工确认"
         else:
@@ -510,7 +519,23 @@ def evidence_of(rec, q):
 
 # ------------------------------------------------------------------ 综合
 
-def synth(question, protocol, included, evidence, prisma, dups):
+def exclusion_summary(r1, r2):
+    """按轮次×理由码汇总排除原因，供 exclusions.csv 与 synthesis 第 9 节使用。"""
+    from collections import Counter
+    rows = []
+    for scope, src in (("round1", r1), ("round2", r2)):
+        c = Counter(x.get("reason_code") or "未标注" for x in src if x.get("decision") == "exclude")
+        example = {}
+        for x in src:
+            if x.get("decision") == "exclude":
+                example.setdefault(x.get("reason_code") or "未标注", x.get("title", "")[:80])
+        for code, n in sorted(c.items(), key=lambda kv: (-kv[1], kv[0])):
+            rows.append({"scope": scope, "reason_code": code, "count": n,
+                         "example_title": example.get(code, "")})
+    return rows
+
+
+def synth(question, protocol, included, evidence, prisma, dups, excl=None):
     n = len(included)
     pos = [e for e in evidence if e["direction"] == "positive"]
     neg = [e for e in evidence if e["direction"] == "negative"]
@@ -634,6 +659,19 @@ def synth(question, protocol, included, evidence, prisma, dups):
                  f"纳入 {prisma['included']}；与 `prisma.json` 不一致即说明流程被改动。")
     lines.append("4. 每条纳排决定与理由码在 `screening_round1.csv`、`screening_round2.csv`；质量分在 `quality.csv`；证据定位在 `evidence.csv`。")
     lines.append("5. 想改判某一条，改 `protocol.json` 的 I/E 条款再重跑，不要手改 CSV —— 手改会破坏计数守恒。")
+    lines.append("")
+
+    lines.append("## 9. 排除原因汇总\n")
+    if excl:
+        lines.append("| 轮次 | 理由码 | 条数 | 示例题名 |")
+        lines.append("| --- | --- | --- | --- |")
+        for row in excl:
+            lines.append(f"| {row['scope']} | {row['reason_code']} | {row['count']} | {row['example_title']} |")
+        lines.append("")
+        lines.append("完整逐条对照见 `screening_round1.csv` / `screening_round2.csv`；同表另存为 `exclusions.csv`。")
+    else:
+        lines.append("- 本轮没有排除记录（不等于没有排除，需核对 screening 两轮表）。")
+    lines.append("")
     return "\n".join(lines)
 
 
@@ -683,7 +721,8 @@ def run(case_path, work, out):
         "duplicates": dups,
         "arithmetic_ok": arithmetic_ok,
     }
-    synthesis = synth(question, protocol, included, evidence, prisma, dups)
+    excl = exclusion_summary(r1, r2)
+    synthesis = synth(question, protocol, included, evidence, prisma, dups, excl)
 
     out_records = []
     for r in included:
@@ -751,6 +790,21 @@ def run(case_path, work, out):
     write_csv(os.path.join(out, "screening_round2.csv"), r2,
               ["rid", "sid", "source", "year", "title", "decision", "reason_code", "reason", "reviewer"])
     dump(os.path.join(out, "prisma.json"), prisma)
+    write_csv(os.path.join(out, "exclusions.csv"), excl,
+              ["scope", "reason_code", "count", "example_title"])
+    with open(os.path.join(out, "prisma_flow.mmd"), "w", encoding="utf-8") as f:
+        f.write("flowchart TD\n")
+        f.write(f"  A[\"识别记录 {prisma['identified']}\"] --> B[\"去重后 {prisma['screened']}\"]\n")
+        f.write(f"  B --> C[\"题录/摘要筛 {prisma['screened']}\"]\n")
+        f.write(f"  C -->|排除 {prisma['excluded_title_abstract']}| X1[\"不进入全文\"]\n")
+        f.write(f"  C --> D[\"全文/摘要复核 {prisma['fulltext_assessed']}\"]\n")
+        f.write(f"  D -->|排除 {prisma['excluded_fulltext']}| X2[\"排除\"]\n")
+        f.write(f"  D -->|待人工 {prisma['awaiting_manual']}| X3[\"人工复核\"]\n")
+        f.write(f"  D --> I[\"纳入 {prisma['included']}\"]\n")
+        if prisma.get("reference_set_heldout"):
+            f.write(f"  R[\"参考集留出 {prisma['reference_set_heldout']}（仅回测）\"] -.-> I\n")
+    result["artifacts"]["exclusions"] = "exclusions.csv"
+    result["artifacts"]["prisma_flow"] = "prisma_flow.mmd"
     write_csv(os.path.join(out, "quality.csv"),
               [{"sid": r["sid"], "rid": r["rid"], "design": r["quality"]["design"],
                 "d1": r["quality"]["d1_design"], "d2": r["quality"]["d2_sample"],
@@ -864,7 +918,7 @@ def run(case_path, work, out):
             {"dimension": "实际效果/结果可核验性", "artifacts": ["protocol.json", "evidence.csv#location"], "check": "检索式原文、日期、理由码、定位可复跑"},
             {"dimension": "使用增益/质量增益", "artifacts": ["screening_round1.csv", "quality.csv"], "check": "逐条留痕与量表化质量评价，替代一段式总结"},
             {"dimension": "使用增益/效率增益", "artifacts": ["result.json#run_meta"], "check": "一次调用完成，model_requests=0"},
-            {"dimension": "使用增益/增益可验证性", "artifacts": ["validation.json"], "check": "12 项自检，计数守恒"},
+            {"dimension": "使用增益/增益可验证性", "artifacts": ["validation.json"], "check": "13 项自检，计数守恒"},
             {"dimension": "创新增益", "artifacts": ["scripts/srv_flow.py"], "check": "理由码+质量量表+证据编号三段回链"},
             {"dimension": "可靠体验", "artifacts": ["validation.json", "docs/method.md"], "check": "空材料/缺摘要/缺年份/冲突的降级路径"},
             {"dimension": "生态贡献", "artifacts": ["SKILL.md", "docs/method.md", "examples/"], "check": "模板、量表、示例可复用"},
@@ -898,6 +952,11 @@ def validate(out, result):
     rc = result.get("reference_check")
     add("参考集回测已生成", (rc is None) or os.path.exists(os.path.join(out, "reference_check.json")),
         "案例未提供参考集" if rc is None else f"n_refs={rc['n_refs']} recall={rc['recall']}")
+    flow_ok = os.path.exists(os.path.join(out, "prisma_flow.mmd")) and os.path.exists(os.path.join(out, "exclusions.csv"))
+    if flow_ok:
+        flow_txt = open(os.path.join(out, "prisma_flow.mmd"), encoding="utf-8").read()
+        flow_ok = (str(pr["identified"]) in flow_txt) and (str(pr["included"]) in flow_txt)
+    add("PRISMA 流程图与排除汇总已生成", flow_ok, "prisma_flow.mmd + exclusions.csv")
     add("无模型调用", result["run_meta"]["model_requests"] == 0)
     rep = {"passed": all(c["passed"] for c in checks), "n_checks": len(checks),
            "failed": [c for c in checks if not c["passed"]], "checks": checks}
