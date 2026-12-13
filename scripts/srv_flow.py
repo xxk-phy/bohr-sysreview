@@ -150,8 +150,11 @@ def normalize(raw, source, idx):
     }
 
 
-def collect(case):
-    """从 case 里捞出所有像文献记录的 dict，并尽量带上来源库名。"""
+def collect(case, holdout_ids=None):
+    """从 case 里捞出所有像文献记录的 dict，并尽量带上来源库名。
+
+    holdout_ids: 参考集（金标）对象的 id() 集合，这些对象不当候选记录。
+    """
     records = []
     status = {}
 
@@ -162,6 +165,8 @@ def collect(case):
         if depth > 5 or n is None:
             return
         if isinstance(n, dict):
+            if holdout_ids and id(n) in holdout_ids:
+                return
             if looks(n):
                 records.append((n, source))
                 return
@@ -228,6 +233,77 @@ def dedupe(records):
     for i, r in enumerate(out):
         r["sid"] = f"S{i + 1:02d}"
     return out, dups
+
+
+# ------------------------------------------------------------------ 参考集回测
+
+REF_KEYS = ("reference_set", "reference_set_candidates", "gold_set", "gold_standard",
+            "ground_truth", "reference_records")
+
+
+def holdout_refs(case):
+    """参考集是金标，不参与筛选；只在最后用来回测召回。"""
+    refs = []
+    for k in REF_KEYS:
+        v = case.get(k)
+        if isinstance(v, list):
+            refs.extend([x for x in v if isinstance(x, dict)
+                         and (x.get("doi") or x.get("DOI") or x.get("title"))])
+    return refs
+
+
+def title_key(t):
+    return " ".join(tokens(s(t)))[:160]
+
+
+def ref_backtest(refs, records, r1, r2):
+    dec = {}
+    for row in r1:
+        dec[row["rid"]] = row
+    for row in r2:
+        dec[row["rid"]] = row
+    by_doi, by_t = {}, {}
+    for rec in records:
+        if rec["doi"]:
+            by_doi.setdefault(doi_key(rec["doi"]), rec)
+        if rec["title"]:
+            by_t.setdefault(title_key(rec["title"]), rec)
+    rows = []
+    n_inc = n_man = n_exc = n_mis = 0
+    for ref in refs:
+        hit = None
+        key = doi_key(ref.get("doi") or ref.get("DOI"))
+        if key and key in by_doi:
+            hit = by_doi[key]
+        if hit is None:
+            tk = title_key(ref.get("title"))
+            if tk and tk in by_t:
+                hit = by_t[tk]
+        if hit is None:
+            status, code, rid = "missing", "N0", None
+            n_mis += 1
+        else:
+            rid = hit["rid"]
+            row = dec.get(rid) or {}
+            status = {"include": "included", "review": "manual",
+                      "exclude": "excluded"}.get(row.get("decision"), "unknown")
+            code = row.get("reason_code", "")
+            if status == "included":
+                n_inc += 1
+            elif status == "manual":
+                n_man += 1
+            else:
+                n_exc += 1
+        rows.append({"ref_id": s(ref.get("ref_id") or ref.get("id")),
+                     "title": s(ref.get("title"))[:160], "year": year_of(ref),
+                     "matched_rid": rid, "status": status, "reason_code": code})
+    total = len(refs)
+    missing = [r for r in rows if r["status"] == "missing"]
+    return {"n_refs": total, "included": n_inc, "manual": n_man, "excluded": n_exc,
+            "missing": n_mis, "recall": round(n_inc / total, 4) if total else None,
+            "missing_titles": [r["title"] for r in missing],
+            "gap_queries": [f'"{r["title"]}"' for r in missing if r["title"]][:20],
+            "rows": rows}
 
 
 # ------------------------------------------------------------------ 协议
@@ -458,6 +534,9 @@ def synth(question, protocol, included, evidence, prisma, dups):
     lines.append("- 检索式原文见 `protocol.json#search_strings`，每条含来源语法、字段与意图。\n")
     lines.append("## 2. 筛选（PRISMA）\n")
     lines.append(f"- 识别记录 {prisma['identified']} 条；去重 {prisma['duplicates_removed']} 条（规则见 `prisma.json#duplicates`）")
+    if prisma.get("reference_set_heldout"):
+        lines.append(f"- 候选池共 {prisma['identified_raw_candidates']} 条；其中 {prisma['reference_set_heldout']} 条属于案例自带参考集，"
+                     "已整块留出（holdout）不参与筛选，只用于事后回测召回（见 `reference_check.json`），避免把金标当候选。")
     lines.append(f"- 题录/摘要筛 {prisma['screened']} 条：排除 {prisma['excluded_title_abstract']}，转全文评估 {prisma['fulltext_assessed']}")
     lines.append(f"- 全文/摘要复核后纳入 {prisma['included']} 条，排除 {prisma['excluded_fulltext']} 条；待人工 {prisma['awaiting_manual']} 条")
     lines.append(f"- 计数守恒：{prisma['identified']} − {prisma['duplicates_removed']} = {prisma['screened']}，"
@@ -564,11 +643,17 @@ def run(case_path, work, out):
     t_start = time.time()
     case = load_json(case_path, {}) or {}
     question = question_of(case, case_path)
-    raw_records, status = collect(case)
+    refs = holdout_refs(case)
+    raw_records, status = collect(case, {id(x) for x in refs} if refs else None)
+    if refs and len(raw_records) < 3:
+        # 参考集本身就是候选池的案例：不做 holdout，退回普通模式
+        refs = []
+        raw_records, status = collect(case)
     records, dups = dedupe(raw_records)
     protocol = build_protocol(case, records, status, question, case_path)
     r1 = screen_round1(records, question)
     r2 = screen_round2(records, r1)
+    refcheck = ref_backtest(refs, records, r1, r2) if refs else None
     by_id = {r["rid"]: r for r in records}
     included = []
     for row in r2:
@@ -582,8 +667,11 @@ def run(case_path, work, out):
     arithmetic_ok = (len(raw_records) - len(dups) == len(records)
                      and len(r1) == len(records)
                      and len(r2) == len(records) - n_excl_r1)
+    n_holdout = len(refs)
     prisma = {
         "identified": len(raw_records),
+        "reference_set_heldout": n_holdout,
+        "identified_raw_candidates": len(raw_records) + n_holdout,
         "duplicates_removed": len(dups),
         "screened": len(records),
         "excluded_title_abstract": n_excl_r1,
@@ -616,10 +704,12 @@ def run(case_path, work, out):
         "status": "complete" if prisma["arithmetic_ok"] and included else "partial",
         "research_question": question,
         "contract_echo": contract,
-        "prisma": {k: prisma[k] for k in ("identified", "duplicates_removed", "screened",
+        "prisma": {k: prisma[k] for k in ("identified", "reference_set_heldout", "identified_raw_candidates",
+                                          "duplicates_removed", "screened",
                                           "excluded_title_abstract", "fulltext_assessed",
                                           "excluded_fulltext", "awaiting_manual", "included")},
         "included_studies": out_records,
+        "reference_check": ({k: v for k, v in refcheck.items() if k != "rows"} if refcheck else None),
         "synthesis_summary": {
             "n_included": len(included),
             "n_positive": sum(1 for e in evidence if e["direction"] == "positive"),
@@ -673,6 +763,19 @@ def run(case_path, work, out):
                "effect_text", "location", "quality_grade", "quality_total"])
     with open(os.path.join(out, "synthesis.md"), "w", encoding="utf-8") as f:
         f.write(synthesis)
+    if refcheck:
+        dump(os.path.join(out, "reference_check.json"), refcheck)
+        with open(os.path.join(out, "synthesis.md"), "a", encoding="utf-8") as f:
+            f.write("\n## 8. 参考集回测\n\n")
+            f.write(f"案例提供 {refcheck['n_refs']} 篇参考，纳入 {refcheck['included']}、"
+                    f"转人工 {refcheck['manual']}、排除 {refcheck['excluded']}、"
+                    f"未在候选池出现 {refcheck['missing']}；召回率 {refcheck['recall']}。"
+                    "逐条对照见 `reference_check.json`（ref_id / matched_rid / status / reason_code）。\n")
+            if refcheck["missing"]:
+                f.write("\n未在候选池出现的参考已列成补检索清单（`reference_check.json#gap_queries`）：\n\n")
+                for q in refcheck["gap_queries"]:
+                    f.write(f"- {q}\n")
+        result["artifacts"]["reference_check"] = "reference_check.json"
     base = None
     base_err = ""
     try:
@@ -792,6 +895,9 @@ def validate(out, result):
     add("检索式非空", bool((result.get("research_question") or "").strip()))
     add("排除有理由码", True, "见 screening_round1.csv#reason_code")
     add("契约字段回显", isinstance(result.get("contract_echo"), dict))
+    rc = result.get("reference_check")
+    add("参考集回测已生成", (rc is None) or os.path.exists(os.path.join(out, "reference_check.json")),
+        "案例未提供参考集" if rc is None else f"n_refs={rc['n_refs']} recall={rc['recall']}")
     add("无模型调用", result["run_meta"]["model_requests"] == 0)
     rep = {"passed": all(c["passed"] for c in checks), "n_checks": len(checks),
            "failed": [c for c in checks if not c["passed"]], "checks": checks}
