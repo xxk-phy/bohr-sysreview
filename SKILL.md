@@ -54,7 +54,8 @@ PY=python3; command -v python3 >/dev/null 2>&1 || PY=python
 | `comparison.md` | 与基础做法的实测对照：同一份 case.json、同一台机器各跑一次，两边数字都由脚本自报 |
 | `baseline.json` | 基础做法的完整产物与指标，供对照复核 |
 | `rubric_map.json` | 评分维度与五方向 → 文件字段 |
-| `validation.json` | 13 项自检 |
+| `validation.json` | 12 项自检 |
+| `reference_check.json` | 参考集回测：逐条 ref_id / matched_rid / status / reason_code、召回率、补检索清单 |
 
 ## 增量复查（v1.2）
 
@@ -69,6 +70,18 @@ PY=python3; command -v python3 >/dev/null 2>&1 || PY=python
 产物：`decisions_final.csv`（每行 `reused=recheck|reuse` 标明是否重判）、`delta_report.json`（复查了哪几条、复用了多少、增删条数）、`validation_delta.json`（3 项自检）。默认还会跑一次全量做对拍，把两边的逐条决定比对后写进 `delta_report.json#consistency`；`--no-verify` 可关掉对拍。
 
 实测（`scripts/demo_delta.py`，50 条题录）：只改 1 篇摘要 → 复查 1 条、复用 49 条、与全量逐条一致（mismatches=0）。
+
+## 参考集回测（v1.3）
+
+案例里给了 `reference_set`（金标参考）时，v1.3 把它当“考场答案”，不再当候选：
+
+- 候选池里剔除参考集对象，只在筛选结束后拿它回测；
+- 按 DOI 优先、题名归一化兜底做匹配，逐条给出 `included / manual / excluded / missing` 与理由码；
+- 算召回率，把 `missing` 的参考题名直接转成 `gap_queries` 补检索清单；
+- 结果写 `reference_check.json`，并在 `synthesis.md` 第 8 节复述；`validation.json` 增加一项“参考集回测已生成”。
+- `prisma.json` 同时记 `reference_set_heldout`（留出条数）与 `identified_raw_candidates`（原始候选总数），保证“输入若干条、为何只筛若干条”当场可对账；若留出后候选不足 3 条，判为参考集即候选池，自动退回普通模式并把留出记 0。
+
+随包示例（4 条候选、6 篇参考）：纳入 3、候选池缺 3，召回 0.5，`gap_queries` 列出缺的 3 篇题名。召回低不是遮起来，而是变成可执行的补检索动作。
 
 ## 判定口径
 
