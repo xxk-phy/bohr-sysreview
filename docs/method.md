@@ -68,6 +68,17 @@ python scripts/baseline_naive.py --case /input/case.json --out /app/output
 
 去重顺序和 sid 编号沿用全量规则，所以复用不会改变记录的 S 编号。
 
+## 参考集回测
+
+案例里有 `reference_set`（金标参考）时：
+
+1. `collect()` 用对象 id 把参考集整块跳过，不进入候选池；若跳过后候选不足 3 条，判定“参考集本身就是候选池”，退回普通模式；
+2. 筛完后按 DOI（归一化）优先、题名分词归一化兜底，把每篇参考对到候选记录；
+3. 输出逐条状态 `included / manual / excluded / missing` 与理由码，算召回率；
+4. 缺失的参考题名生成 `gap_queries` 补检索清单，写进 `reference_check.json` 与 `synthesis.md` 第 8 节。
+
+这条路径的意义是：召回不足会被显式记录成“检索缺口 + 补检索动作”，而不是被纳入集掩盖。
+
 ## 限制
 
 - 只读题录与摘要，不读全文；质量评价是摘要级筛查，不是正式 RoB。
