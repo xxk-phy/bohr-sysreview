@@ -20,7 +20,7 @@
 4. **质量评价**：设计明确性、样本量、对照与混杂、报告完整性四维 0–2 分，总分 A/B/C，附依据片段（`quality.csv`）。
 5. **证据综合**：证据表给方向、效应句与"来源库 / 记录 ID / 字段"定位；`synthesis.md` 每条论断带 [S##]，冲突证据与空白单列。
 
-输入：`/input/case.json`（研究问题、各库响应、output_contract）。输出：`result.json` + 10 个可核对文件，`validation.json` 12 项自检。
+输入：`/input/case.json`（研究问题、各库响应、output_contract）。输出：`result.json` + 12 个可核对文件，`validation.json` 13 项自检。
 
 ## 好效果
 
